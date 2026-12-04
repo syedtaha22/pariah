@@ -1,0 +1,13 @@
+diff --git a/src/detection/orthrus_gnn_testing.py b/src/detection/orthrus_gnn_testing.py
+index bf6ba63..38a7811 100644
+--- a/src/detection/orthrus_gnn_testing.py
++++ b/src/detection/orthrus_gnn_testing.py
+@@ -109,7 +109,7 @@ def main(cfg):
+         model = load_model(model, os.path.join(gnn_models_dir, trained_model))
+         
+         if cfg._from_weights:
+-            model.load_state_dict(torch.load(os.path.join(cfg._from_weights_path, f"{cfg.dataset.name}.pkl")))
++            model.load_state_dict(torch.load(os.path.join(cfg._from_weights_path, f"{cfg.dataset.name}.pkl"), map_location="cpu"))
+ 
+         # TODO: we may want to move the validation set into the training for early stopping
+         for graphs, split in [
