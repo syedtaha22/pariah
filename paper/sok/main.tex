@@ -1,0 +1,401 @@
+\documentclass[conference]{IEEEtran}
+
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{url}
+\usepackage{xurl}
+\usepackage[hidelinks]{hyperref}
+\usepackage{cite}
+\usepackage{xcolor}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.16}
+\usetikzlibrary{positioning,arrows.meta,calc}
+
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+
+\begin{document}
+
+\title{SoK: On the Generalization and Limits of GNN-Transformer Hybrids in Intrusion Detection}
+
+\author{
+\IEEEauthorblockN{Nawail Khan}
+\IEEEauthorblockA{Institute of Business Administration\\
+Karachi, Pakistan\\
+nawail45590@gmail.com}
+\and
+\IEEEauthorblockN{Syed Taha}
+\IEEEauthorblockA{Institute of Business Administration\\
+Karachi, Pakistan\\
+\todo{email}}
+\and
+\IEEEauthorblockN{Fatima Kaleem}
+\IEEEauthorblockA{Institute of Business Administration\\
+Karachi, Pakistan\\
+\todo{email}}
+}
+
+\maketitle
+
+\begin{abstract}
+Hybrids of graph neural networks (GNNs) and Transformers are increasingly proposed for intrusion detection, yet their behavior on networks other than the one they were trained on is unknown. We systematize the literature on graph-based intrusion detection and examine whether it supports an evaluation of such models under distribution shift. A systematic review of 1,136 records yields 29 detectors, which we annotate on 16 attributes. Only one of them combines a GNN with attention across the whole graph, none uses a graph positional encoding, and none is evaluated on a network or dataset other than its training data; four report the number of runs and one tunes its baselines with the same budget as its own method. We then reproduce nine detectors from their released code. None reproduces in full: published numbers are reached mainly with the authors' shipped weights, while retraining varies widely across seeds (a false-positive rate from 0.21\% to 3.54\% over five seeds for one system), and several releases ship only preprocessed graphs that cannot be re-split. We derive the requirements these findings place on any study of graph-based detectors under shift: retraining every baseline from raw data in one harness, at least ten seeds, model selection on source-environment validation data, and false-positive rates at a fixed detection rate.
+\end{abstract}
+
+\section{Introduction}
+
+Graph representations are widely used for intrusion detection. Provenance-based detectors model the activity of a host as a graph of processes, files and sockets and apply a GNN to it~\cite{cheng2024kairos,rehman2024flash,jia2024magic,jiang2025orthrus}, and network detectors treat hosts and flows as nodes and edges~\cite{lo2022egraphsage,caville2022anomal,pujolperich2022unveiling}. Recent work combines a GNN with a Transformer~\cite{xie2026hybrid,appiahene2026hybrid,zhang2024icist}, following the combination of local message passing and global attention developed for general graph learning~\cite{rampasek2022graphgps,shirzad2023exphormer}.
+
+Learning-based intrusion detectors are known to overstate their practical performance~\cite{sommer2010closed,arp2022dos}. Eight provenance-based detectors with near-perfect reported accuracy were found impractical when evaluated together~\cite{bilot2025simpler}, and benchmark datasets contain construction and labelling errors~\cite{engelen2021cicids} and incompatible feature sets~\cite{sarhan2021netflow,sarhan2022standard}. The graph out-of-distribution (OOD) literature offers invariance-based training~\cite{wu2022dir,wu2022eerm}, benchmarks~\cite{gui2022good} and analyses of size generalization~\cite{yehudai2021size}, and has begun to study attention-based graph models under shift~\cite{guo2024ood,liao2026igt}. None of this work uses security data, and whether GNN-Transformer hybrids generalize across networks has not been tested.
+
+Such a test makes three demands on the field: hybrid detectors whose code is available, evaluation protocols that separate training and test networks, and baselines that can be retrained under new splits. This paper examines whether these conditions hold. We ask three questions:
+\begin{itemize}
+\item \textbf{RQ1.} Which graph construction, local and global mechanisms and evaluation protocols do graph-based intrusion detectors use, and how often do they test generalization?
+\item \textbf{RQ2.} Can published graph-based detectors be reproduced from their released code and retrained under new conditions?
+\item \textbf{RQ3.} What do the answers require of a study of GNN-Transformer hybrids under distribution shift?
+\end{itemize}
+
+\textbf{Contributions.}
+\begin{itemize}
+\item A systematic review of graph-based intrusion detection with a recorded search log, screening decisions with reason codes for 670 unique candidates, and a 16-attribute annotation of the 29 included papers (Sections~\ref{sec:method} and~\ref{sec:sok}).
+\item Nine reproduction attempts of published detectors, each documented in a changelog, and an analysis of their failures in six categories (Sections~\ref{sec:repro} and~\ref{sec:failures}).
+\item A set of requirements for evaluating graph-based detectors under shift, each tied to a finding of the review or the reproductions (Section~\ref{sec:requirements}).
+\end{itemize}
+
+\section{Background}
+\label{sec:background}
+
+\textbf{GNN-Transformer hybrids.} Message-passing GNNs such as the graph convolutional network~\cite{kipf2017gcn} aggregate information over local neighborhoods. Graph Transformers let every node attend to every other node~\cite{vaswani2017attention,ying2021graphormer}, at a cost that grows quadratically with the number of nodes. GraphGPS combines positional and structural encodings, local message passing and global attention in one layer~\cite{rampasek2022graphgps}, and Exphormer replaces full attention with sparse attention built from expander graphs and virtual nodes~\cite{shirzad2023exphormer}. In this paper a \emph{hybrid} is a detector that combines a GNN with attention across the whole graph; attention restricted to a node's neighbors, as in a graph attention network (GAT), is a local mechanism.
+
+\textbf{Generalization under shift.} Invariant risk minimization and its variants learn features whose relation to the label holds across training environments; their guarantees require many environments and do not extend cleanly to the non-linear case~\cite{rosenfeld2021risks}. Under fair model selection, empirical risk minimization (ERM) is competitive with specialized domain generalization methods~\cite{gulrajani2021lost}, and distributionally robust optimization improves worst-group error only with strong regularization~\cite{sagawa2020dro}. For graphs, DIR and EERM build invariance into GNN training~\cite{wu2022dir,wu2022eerm}, GOOD reports large gaps between in-distribution and OOD performance~\cite{gui2022good}, and GNNs need not generalize from small to large graphs~\cite{yehudai2021size}. In sequence Transformers the positional encoding strongly affects generalization to longer inputs~\cite{kazemnejad2023pe}.
+
+\textbf{Evaluation under shift.} A study of hybrids under shift compares training methods by their effect on held-out environments. It therefore needs baselines retrained with an equal hyperparameter budget, enough seeds to separate an effect from run-to-run variance, data that can be partitioned into environments (by network, size or source), and a stated model-selection protocol, because conclusions about domain generalization depend on it~\cite{gulrajani2021lost}. Natural metrics are worst-environment F1 and the false-positive rate (FPR) at a true-positive rate (TPR) fixed in advance.
+
+\section{Method}
+\label{sec:method}
+
+\subsection{Search}
+The selection criteria, sources and search terms were fixed before screening. Peer-reviewed papers published from 1 January 2017, the year of the Transformer and the graph convolutional network~\cite{vaswani2017attention,kipf2017gcn}, to 29 September 2026 were eligible; venue rank was not a criterion, and preprints were excluded. The search started from 30 papers on graph learning, distribution shift and intrusion detection and continued by backward citation chasing from the in-scope seed papers. The search log records 31 searches between 29 September and 2 November 2026: 3 manual imports and 28 backward chases on ten sources (ACM Digital Library, USENIX and NDSS proceedings, IEEE Xplore, Google Scholar, Springer Nature, Semantic Scholar, OpenReview and Crossref). They returned 1,859 hits, of which 1,136 were taken forward to screening.
+
+\subsection{Screening}
+A paper is included if it (I1) proposes or evaluates a learning-based intrusion detector, (I2) takes graph-structured input and uses a GNN, a graph Transformer or a hybrid, (I3) targets network traffic or host provenance, (I4) is peer reviewed, (I5) falls in the date range, (I6) is in English, and (I7) is accessible in full text. In the network domain, the graph must connect hosts, endpoints or flows. A paper is excluded if graphs serve only visualization or analysis (E1), its Transformer has no graph input (E2), it is an abstract without evaluation (E3), it duplicates another included paper (E4), it addresses a different task such as attacks on models (E5), it is a general method with no security data (E6), or it is a survey or position paper (E7). A paper that evaluates several detectors qualifies if one of them meets the criteria. Every exclusion receives one reason code, the first that applies in a fixed order. Fig.~\ref{fig:flow} shows the flow.
+
+\begin{figure}[t]
+\centering
+\footnotesize
+\begin{tikzpicture}[
+  box/.style={draw, rectangle, align=center, minimum width=3.0cm, inner sep=3pt},
+  side/.style={draw, rectangle, align=left, text width=3.3cm, inner sep=3pt},
+  arr/.style={-{Latex[length=2mm]}}]
+\node[box] (id) {Records identified\\1,136 (31 searches)};
+\node[box, below=7mm of id] (dd) {Unique records screened\\670};
+\node[box, below=7mm of dd] (ft) {Read in full text\\86};
+\node[box, below=7mm of ft] (in) {Included and annotated\\29};
+\draw[arr] (id) -- (dd); \draw[arr] (dd) -- (ft); \draw[arr] (ft) -- (in);
+\coordinate (m1) at ($(id.south)!0.5!(dd.north)$);
+\coordinate (m2) at ($(dd.south)!0.5!(ft.north)$);
+\coordinate (m3) at ($(ft.south)!0.5!(in.north)$);
+\node[side, anchor=west] (x1) at ([xshift=6mm]m1 -| id.east) {Duplicates removed: 466};
+\node[side, anchor=west] (x2) at ([xshift=6mm]m2 -| dd.east) {Excluded at title and abstract: 584};
+\node[side, anchor=west] (x3) at ([xshift=6mm]m3 -| ft.east) {Excluded at full text: 57\\(38 of them I7, not accessible)};
+\draw[arr] (m1) -- (x1.west); \draw[arr] (m2) -- (x2.west); \draw[arr] (m3) -- (x3.west);
+\end{tikzpicture}
+\caption{Screening flow. Of the 670 unique records, 584 were excluded at title and abstract; the other 86 (63 marked include and 23 unsure) were read in full.}
+\label{fig:flow}
+\end{figure}
+
+\subsection{Annotation}
+Each included paper was annotated on 16 attributes: year, venue, domain, graph construction, node features, edge features, local mechanism, global mechanism, positional encoding, datasets, split protocol, OOD evaluation, metrics, tuning fairness, seeds and code availability. Annotators wrote \emph{not reported} when a paper does not state an attribute and \emph{none} when the paper shows that it is absent.
+
+\subsection{Reproduction}
+Reproduction candidates were included papers with released code that are common baselines or represent a distinct design. For each attempt, the reproducer cloned the release at a recorded commit, followed the authors' instructions, and recorded every change needed to run the code as a numbered deviation in a changelog. Each attempt is rated on three scales: whether the datasets could be \emph{obtained} and parsed as the paper describes, whether the code \emph{ran} end to end, and whether the results \emph{match} the paper (each \emph{yes}, \emph{partial} or \emph{no}). Results were compared with the numbers in the paper or, where the paper gives none for the configuration run, with the repository's documentation. The authors were not contacted. Attempts ran on laptops with 7.6 to 15~GiB of RAM and an 8~GiB RTX~4060 or a 6~GiB RTX~3050 GPU, a laptop without a GPU, and a 4-vCPU cloud machine with 15~GiB of RAM and no GPU.
+
+\section{Systematization}
+\label{sec:sok}
+
+\subsection{Screening outcome}
+Table~\ref{tab:reasons} gives the exclusions by reason. At title and abstract, most excluded papers fall outside intrusion detection: general graph or Transformer methods without security data (E6), detectors without graph input or without a GNN (I2), other security tasks (E5) and surveys (E7). At full text, 38 of the 57 exclusions are papers whose full text could not be obtained (I7).
+
+\begin{table}[t]
+\caption{Exclusions by reason code and stage.}
+\label{tab:reasons}
+\centering
+\footnotesize
+\begin{tabularx}{\columnwidth}{l Y r r}
+\toprule
+Code & Meaning & T/A & Full \\
+\midrule
+E6 & General method, no security data & 175 & 0 \\
+I2 & No graph input, or no GNN & 167 & 12 \\
+E5 & Different security task & 111 & 3 \\
+E7 & Survey or position paper & 94 & 0 \\
+I1 & Not learning-based & 29 & 2 \\
+I3 & Not network or provenance data & 5 & 0 \\
+E1 & Graphs only for analysis & 1 & 1 \\
+E2 & Transformer without graph input & 1 & 0 \\
+E3 & Abstract without evaluation & 1 & 0 \\
+I4 & Not peer reviewed & 0 & 1 \\
+I7 & Full text not accessible & 0 & 38 \\
+\midrule
+ & Total & 584 & 57 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{The included papers}
+Twenty of the 29 included papers are provenance detectors and nine are network detectors. They were published between 2019 and 2025, most at security venues (IEEE S\&P, USENIX Security, NDSS, ACM CCS, RAID). Provenance work concentrates on a few public datasets: 14 papers use the DARPA Transparent Computing or OpTC data and 11 use StreamSpot. Network work is spread across CIC-IDS2017, UNSW-NB15, BoT-IoT, ToN-IoT, their NetFlow versions~\cite{sarhan2021netflow,sarhan2022standard} and the LANL authentication logs. Three papers rely on enterprise data that is not released~\cite{han2021sigl,huang2022one,wang2019matchgnet}, and one evaluates on data collected in the authors' own testbed~\cite{mukherjee2023evading}.
+
+Fig.~\ref{fig:coverage} summarizes the attributes that bear on generalization, and Tables~\ref{tab:net} and~\ref{tab:prov} list the papers by domain. Global mechanism and positional encoding are omitted from the tables because only one paper has either; they are discussed below.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  xbar, scale only axis, width=0.40\columnwidth, height=5.2cm,
+  xmin=0, xmax=29, xtick={0,5,10,15,20,25,29},
+  xlabel={Papers (of 29)}, xlabel style={font=\footnotesize},
+  symbolic y coords={{Graph positional encoding},{Cross-network or cross-dataset test},{Global attention over nodes},{Equal tuning budget for baselines},{Number of runs or seeds reported},{Other shift test},{Attack-robustness test only},{Code released}},
+  ytick=data, y dir=reverse,
+  yticklabel style={font=\footnotesize, align=right},
+  ticklabel style={font=\footnotesize},
+  bar width=7pt, enlarge y limits=0.08,
+  nodes near coords, nodes near coords style={font=\footnotesize},
+  fill=gray!55, draw=black!70]
+\addplot coordinates {(0,{Graph positional encoding}) (0,{Cross-network or cross-dataset test}) (1,{Global attention over nodes}) (1,{Equal tuning budget for baselines}) (4,{Number of runs or seeds reported}) (6,{Other shift test}) (7,{Attack-robustness test only}) (14,{Code released})};
+\end{axis}
+\end{tikzpicture}
+\caption{How many of the 29 included papers report each attribute. ``Other shift test'' covers unseen software versions, programs, attackers or attack types, perturbed features and adversarial shift; ``attack-robustness test only'' covers mimicry, evasion and gradient attacks.}
+\label{fig:coverage}
+\end{figure}
+
+\begin{table}[t]
+\caption{Network detectors (9). nr = not reported. All use local mechanisms only, except Zhang et al., which adds a Transformer encoder over the graph.}
+\label{tab:net}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabularx}{\columnwidth}{L{2.0cm} L{2.35cm} Y l l}
+\toprule
+Paper & Local mechanism & Shift or robustness test & Runs & Code \\
+\midrule
+Zhang et al.~\cite{zhang2024icist} & graph convolution + Transformer & none & nr & nr \\
+Euler~\cite{king2022euler} & GCN + GRU over snapshots & none & 5 & yes \\
+Anomal-E~\cite{caville2022anomal} & E-GraphSAGE + DGI & none & nr & nr$^a$ \\
+E-minBatch~\cite{lan2022eminbatch} & E-GraphSAGE & none & nr & nr \\
+Pujol-Perich et al.~\cite{pujolperich2022unveiling} & heterogeneous message passing & feature perturbation & nr$^b$ & yes \\
+Friji et al.~\cite{friji2023efficient} & GCN + GATv2 & unseen attackers and attack types & nr & nr \\
+GLD-Net~\cite{guo2022gldnet} & GAT + LSTM & none & nr$^b$ & nr \\
+N-STGAT~\cite{wang2023nstgat} & GAT + LSTM & none & nr & nr \\
+E-GraphSAGE~\cite{lo2022egraphsage} & E-GraphSAGE & none & nr & nr \\
+\bottomrule
+\end{tabularx}
+\\[2pt]
+\raggedright\scriptsize
+$^a$The paper links no code; a public repository exists and was used in Section~\ref{sec:repro}.
+$^b$Averages over 5 splits or 10 folds, with no variance reported.
+\end{table}
+
+\begin{table}[t]
+\caption{Provenance detectors (20). nr = not reported. None applies attention across all nodes of the graph.}
+\label{tab:prov}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabularx}{\columnwidth}{L{2.0cm} L{2.35cm} Y l l}
+\toprule
+Paper & Local mechanism & Shift or robustness test & Runs & Code \\
+\midrule
+Kairos~\cite{cheng2024kairos} & TGN, UniMP encoder & evasion dataset & nr & yes \\
+Flash~\cite{rehman2024flash} & GraphSAGE + XGBoost & mimicry attack & nr & yes \\
+Bilot et al.~\cite{bilot2025simpler} & 8 detectors; Velox has no GNN & mimicry attack & 5 & yes \\
+ShadeWatcher~\cite{zeng2022shadewatcher} & KGAT-style GNN & none & nr & yes \\
+SIGL~\cite{han2021sigl} & graph LSTM autoencoder & adjacent software versions & nr & nr \\
+Goyal et al.~\cite{goyal2023mimicry} & GCN (1 of 5 detectors) & mimicry attack & nr & yes \\
+ProvG-Searcher~\cite{altinisik2023provg} & relational GraphSAGE & queries from other datasets & nr & yes \\
+FedHE-Graph~\cite{mansourbahar2024fedhe} & GAT autoencoder & none & nr & yes \\
+MAGIC~\cite{jia2024magic} & GAT masked autoencoder & none & 100$^c$ & yes \\
+R-CAID~\cite{goyal2024rcaid} & GAT & gradient attack & nr & yes \\
+EdgeTorrent~\cite{king2023edgetorrent} & streaming GCN$^d$ & none & nr & nr \\
+ProcSAGE~\cite{xu2024procsage} & GraphSAGE & none & nr & nr \\
+Orthrus~\cite{jiang2025orthrus} & temporal GNN, sampled neighbors & mimicry attack & nr & yes \\
+Mukherjee et al.~\cite{mukherjee2023evading} & GAT detectors (attacked) & adversarial shift & nr & yes \\
+Abrar et al.~\cite{abrar2025reproducibility} & re-runs 8 detectors & none & 3$^e$ & nr \\
+OC-DHetGNN~\cite{huang2022one} & directed heterogeneous GNN & none & nr & nr \\
+ThreaTrace~\cite{wang2022threatrace} & GraphSAGE & mimicry attack & nr & yes \\
+MatchGNet~\cite{wang2019matchgnet} & meta-path attention GNN & unseen programs & nr & nr \\
+DeepHunter~\cite{wei2021deephunter} & attention GNN + GCN & none & nr & nr \\
+Li et al.~\cite{li2021hierarchical} & metapath GNN$^f$ & none & nr & nr \\
+\bottomrule
+\end{tabularx}
+\\[2pt]
+\raggedright\scriptsize
+$^c$Evaluation seeds over one trained model, not 100 trainings.
+$^d$A Transformer runs over a sequence of graph sketches, not over nodes.
+$^e$For one system, ThreaTrace.
+$^f$Also builds a network graph from LANL logs.
+\end{table}
+
+\subsection{Findings}
+
+\textbf{F1: Hybrids are rare.} One of the 29 detectors, by Zhang et al.~\cite{zhang2024icist}, applies attention across the whole graph, with a Transformer encoder after graph convolution. Its code, split protocol, positional encoding and seeds are not reported, and its baseline numbers are quoted from earlier papers. All other detectors use local mechanisms: GraphSAGE, GCN or GAT variants, temporal GNNs, attention over sampled neighbors (Orthrus) or attention over a sequence in time (EdgeTorrent). Two further GNN-Transformer hybrids~\cite{xie2026hybrid,appiahene2026hybrid} build their graphs inside a single traffic record or from similarity between records, so they fall outside the network scope defined in Section~\ref{sec:method}.
+
+\textbf{F2: No graph positional encodings.} No included detector uses a graph positional or structural encoding. Eighteen papers show that none is used and ten do not say; Flash's sinusoidal encoding orders events inside a node's text. The positional encodings that determine size generalization in other domains~\cite{kazemnejad2023pe} have not been studied for intrusion detection.
+
+\textbf{F3: No cross-network evaluation.} No included paper trains a detector on one network or dataset and measures its detection on another. Six report another form of shift: adjacent software versions (SIGL), unseen attackers and attack types within one dataset (Friji et al.), unseen programs (MatchGNet), attack queries from other datasets used as negative controls (ProvG-Searcher), perturbed packet sizes and inter-arrival times (Pujol-Perich et al.) and adversarial evasion (Mukherjee et al.). Seven more test only robustness to evasion, mimicry or gradient attacks.
+
+\textbf{F4: Random splits in network work.} Five of the nine network papers split flows or graph samples at random~\cite{caville2022anomal,lan2022eminbatch,pujolperich2022unveiling,guo2022gldnet,lo2022egraphsage}, so training and test data come from the same hosts and period. Provenance work more often trains on benign days and tests on later attack days, a temporal split within one system.
+
+\textbf{F5: Seeds and tuning are rarely reported.} Four papers report the number of runs or seeds: Bilot et al.\ (5, with instability reported), Euler (5), MAGIC (100 evaluation seeds over one model) and Abrar et al.\ (3, for one system). Others average folds, splits or repetitions without reporting their number or variance. Only Bilot et al.\ tune every system, including the baselines; elsewhere baseline tuning is not described, baselines run with default settings, their numbers are quoted from earlier papers, or no baseline is run. Several papers choose hyperparameters or thresholds on test data, for example Kairos's sensitivity study and Friji et al.'s threshold range.
+
+\textbf{F6: Half the papers report no code.} Fourteen of the 29 papers report released code; among the network papers, only Euler and Pujol-Perich et al.\ do.
+
+\textbf{F7: Metrics are not comparable.} Metrics are computed at the level of flows, edges, nodes, whole graphs, time windows or attacks, and several papers define their own, such as the ADP of Bilot et al.\ or the 2-hop node matching of ThreaTrace. Even on the same dataset, results are not on a common scale.
+
+\section{Reproduction}
+\label{sec:repro}
+
+Table~\ref{tab:summary} lists the nine attempts: six provenance and three network detectors. None reproduces its paper in full. Eight match in part; for ShadeWatcher the paper's detection results were not compared because the release does not reach them. Three releases ran end to end (Flash, MAGIC, Anomal-E), and only Flash and Euler obtained their data as the papers describe. Eight attempts took about 68 working hours; Euler's 2.6 hours are machine time.
+
+\begin{table*}[t]
+\caption{Reproduction attempts. Data, ran and matches use the scales of Section~\ref{sec:method}; -- = not compared.}
+\label{tab:summary}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\textwidth}{L{2.2cm} L{1.0cm} L{3.0cm} c c c L{1.9cm} c Y}
+\toprule
+System & Domain & What was run & Data & Ran & Matches & Seeds & Hours & Main failure \\
+\midrule
+Flash~\cite{rehman2024flash} & prov. & Shipped weights, 7 notebooks & yes & yes & partial & none (shipped weights) & 9 & 5 notebooks killed for lack of memory until loading was chunked; StreamSpot notebook broken \\
+ShadeWatcher~\cite{zeng2022shadewatcher} & prov. & Parser and recommender on shipped examples and one DARPA file & partial & partial & -- & 1 (fixed in code) & 6 & Paper's detection results not reachable from the release \\
+MAGIC~\cite{jia2024magic} & prov. & Shipped checkpoints, then retraining & partial & yes & partial & 5 & 11.7 & Retraining diverges on CADETS, Trace and Wget; preprocessed graphs only \\
+FedHE-Graph~\cite{mansourbahar2024fedhe} & prov. & Shipped files, then retraining & partial & partial & partial & 1 & 15.3 & No encryption code released; Trace out of memory \\
+Orthrus~\cite{jiang2025orthrus} & prov. & Shipped weights & partial & partial & partial & 1 & 3 & CADETS out of memory at 13.8~GB; weights load only on a GPU \\
+Velox~\cite{bilot2025simpler} & prov. & Retraining with the tuned settings & partial & partial & partial & 5 & 9 & 2 of 9 datasets; code changed since the paper \\
+Euler~\cite{king2022euler} & net. & Shipped benchmarks, then LANL training & yes & partial & partial & 5 tests, unseeded & 2.6$^\ast$ & LANL training out of memory at 7.6~GiB; leaking edge split \\
+Anomal-E~\cite{caville2022anomal} & net. & Retraining & partial & yes & partial & 1 & 3.5 & Different dataset version; tuned on the test set \\
+Pujol-Perich et al.~\cite{pujolperich2022unveiling} & net. & Retraining and shipped checkpoint & partial & partial & partial & 5 (unseeded) & 10 & Per-class F1 not reproduced; no baseline code \\
+\bottomrule
+\end{tabularx}
+\\[2pt]
+\raggedright\footnotesize
+$^\ast$Machine time; all other rows are working hours.
+\end{table*}
+
+\textbf{Flash.} With the shipped weights, all seven notebooks ran after the changes of Section~\ref{sec:failures}. FiveDirections equals the paper; CADETS, Trace, THEIA, StreamSpot and OpTC differ slightly; the Unicorn notebook equals the paper's SC-2 row, although the notebook does not name its scenario.
+
+\textbf{ShadeWatcher.} The parser and the recommender ran on the two shipped examples and on one DARPA TRACE file, in an Ubuntu~16.04 container with TensorFlow~1.14 on the CPU. Parser counts and the recommender's final numbers equal the upstream documentation; the paper's detection results cannot be produced from the release.
+
+\textbf{MAGIC.} The shipped checkpoints with the shipped distance files give the paper's Table~3 exactly for THEIA and CADETS and nearly for Trace. Retraining over five seeds is close on StreamSpot and THEIA but not on CADETS (FPR 0.21\% to 3.54\%), Trace (0.61\% against 0.09\%) or Wget (6.06\% against 2.00\%). The shipped Trace distance file cannot be regenerated from the shipped checkpoint.
+
+\textbf{FedHE-Graph.} The shipped distance files give 10 of the 12 DARPA rows of the paper's Table~2, and 5 of the 9 shipped checkpoints give their row. Retrained FedOpt matches Table~2 exactly only because it remains the untrained seed-0 model; retrained FedAvg is within 6 false positives. Trace could not be trained for lack of memory.
+
+\textbf{Orthrus.} With the shipped weights on DARPA E3 CLEARSCOPE, detection gives 1 true positive and 11 false positives (README: 1 and 5), and attack reconstruction gives 21 and 983 (README: 1 and 647). CADETS was killed for lack of memory in three tries, before the weights were read.
+
+\textbf{Velox.} The system proposed by Bilot et al.\ was retrained with the paper's tuned settings over five seeds on E3 CADETS and CLEARSCOPE, two of the paper's nine datasets. On CLEARSCOPE every seed finds the single attack node of the paper's best run, but with 8,831 to 8,889 false positives against the paper's 913. On CADETS the mean ADP is 0.78 against 0.94, and the number of true positives varies from 2 to 23 across seeds.
+
+\textbf{Euler.} On the shipped benchmarks, detection AUC is 0.9 to 2.4 points below the paper's Table~II and link prediction 0.7 to 3.5 points below Table~III; new-link prediction at the learning rates given in the script is far below Table~IV (Enron AUC 60.06 against 87.92). The benchmark loader makes each snapshot undirected before splitting edges at random, so the reverse of 85\% to 88\% of test edges is a training edge. Preprocessing LANL gives 15,610 nodes and 49.3 million events against the paper's 17,685 and 45.9 million. LANL training failed: the first run exceeded the default RPC timeout, and the second was killed for lack of memory at 7.6~GiB.
+
+\textbf{Anomal-E.} The notebook was adapted to NF-UNSW-NB15 v1 and the encoder trained from scratch, because the trained encoder is not released. The embeddings beat raw features for all four detectors (best macro-F1 0.840 to 0.865 against 0.716 to 0.789), as the paper claims, on a different dataset version from the paper's v2 and with detector hyperparameters chosen on the test set.
+
+\textbf{Pujol-Perich et al.} Retraining gives the paper's weighted F1 of 0.99 (mean 0.990 over five runs, range 0.974 to 0.995), but Web XSS is never predicted (paper: F1 0.83), three other classes stay below the paper in every run, and the shipped checkpoint gives F1 0.03 on Bot. The release contains no code for the baselines or the robustness figure.
+
+\section{Failure Analysis}
+\label{sec:failures}
+
+The failures fall into six categories. Each item names the attempt and the observation recorded in its changelog.
+
+\subsection{Data acquisition}
+\begin{itemize}
+\item \textbf{Download quotas.} Google Drive refused the DARPA archives to the Flash notebooks (``too many users have viewed or downloaded this file recently''). The PostgreSQL dumps used for Velox and Orthrus had to be fetched through the Drive API after the anonymous quota was reached. The LANL logs used by Euler are given out through a download form.
+\item \textbf{Preprocessed data only.} MAGIC, FedHE-Graph and Pujol-Perich et al.\ were run on graphs or splits that the authors preprocessed. Pujol-Perich et al.\ ship one split where the paper averages five.
+\item \textbf{Mismatched data.} Anomal-E was run on NF-UNSW-NB15 v1 (8 NetFlow features) while the paper reports v2 (43 features~\cite{sarhan2022standard}); the notebook itself, despite its name, loads NF-CSE-CIC-IDS2018-v2. Euler's preprocessing of LANL gives different node and event counts from the paper. Orthrus's README gives a command for CADETS E5, but the release has no weights for it.
+\item \textbf{Size.} The FiveDirections archive used by Flash is 12.4~GB compressed and 213.5~GB extracted; LANL's authentication log is 69~GB unpacked.
+\end{itemize}
+
+\subsection{Software environment}
+\begin{itemize}
+\item \textbf{Old stacks.} ShadeWatcher needs Ubuntu~16.04, Python~3.6 and TensorFlow~1.14. Pujol-Perich et al.\ need TensorFlow~2.4 and IGNNITION~1.4. Euler needs NumPy below 1.24, and its requirements file is a conda list added after the paper. Anomal-E names no versions.
+\item \textbf{Hard-coded paths and GPU assumptions.} Euler's loaders read data from absolute paths on the authors' machine. Orthrus's weights were saved on a GPU and load on a CPU only after a one-line patch.
+\item \textbf{Code drift.} Velox's code at the paper's tag needs PyTorch~1.13 with CUDA; the current branch, which runs on a CPU, has changed node features, epochs and graph construction since the paper.
+\end{itemize}
+
+\subsection{Memory}
+Five Flash notebooks were killed for lack of memory because they load multi-gigabyte logs into Python objects at once; they ran after loading was chunked. Orthrus on CADETS was killed at 13.8~GB of 14.3~GB available while loading training graphs. FedHE-Graph could not train on Trace. Euler's LANL training does not fit in 7.6~GiB even with two workers, because each worker holds an identity feature matrix of about 1.25~GB; the paper used a 512~GB server. None of these papers states its memory requirement.
+
+\subsection{Incomplete releases}
+FedHE-Graph's release contains no encryption code, although hybrid encryption is part of the proposed system. Pujol-Perich et al.\ release no code for their baselines or their robustness figure, and Euler none for three rows of its comparison. ShadeWatcher's release does not reach the paper's detection results. Anomal-E does not ship its trained encoder, and its training loop is commented out. Flash's StreamSpot notebook fails with a missing file because no cell calls the parsing function. MAGIC's shipped Trace distance file cannot be regenerated from its shipped checkpoint.
+
+\subsection{Nondeterminism and seeds}
+\begin{itemize}
+\item \textbf{Shipped weights agree; retraining does not.} MAGIC's shipped checkpoints reproduce its table exactly for two datasets, but retraining gives an FPR from 0.21\% to 3.54\% on CADETS over five seeds, a factor of 17.
+\item \textbf{Large seed variance.} Velox on CADETS finds between 2 and 23 true positives across five seeds. Pujol-Perich et al.'s weighted F1 ranges from 0.974 to 0.995 over five runs.
+\item \textbf{No way to fix the seed.} IGNNITION has no seed option. Euler sets no seed, and its five tests start from a copy of one initial model on one data split. Orthrus retrains word2vec on every run, and its README states that results cannot be replicated exactly. Anomal-E fixes the sampling and split but not encoder training or its IsolationForest detector.
+\item \textbf{A match that is an artifact.} Retrained FedOpt in FedHE-Graph matches the paper exactly because it remains the untrained seed-0 model.
+\end{itemize}
+
+\subsection{Evaluation protocol}
+\begin{itemize}
+\item \textbf{Leakage.} Anomal-E selects each detector's hyperparameters and contamination by the best macro-F1 on the test set, and scores its embedding and raw-feature detectors on test sets of different sizes (97,387 against 48,694 samples), because the graph is made directed and every flow is doubled. Euler's random split of undirected edges places the reverse of most test edges in the training set.
+\item \textbf{Thresholds dominate.} With a threshold at the maximum validation loss, Velox on CLEARSCOPE finds one attack node among about 8,800 false positives in every seed. Orthrus's attack reconstruction changes CLEARSCOPE from 1 true positive and 11 false positives to 21 and 983.
+\item \textbf{Ambiguous targets.} The Flash notebooks do not print true negatives, and which OpTC attack and which Unicorn scenario each notebook evaluates had to be inferred. Orthrus's README table does not define its rows.
+\end{itemize}
+
+\section{Experiments}
+\label{sec:experiments}
+
+\todo{Experiment setup, results and numbers.}
+
+\section{Requirements for Evaluating Hybrids Under Shift}
+\label{sec:requirements}
+
+\begin{table}[t]
+\caption{Findings and the requirement each places on an evaluation of graph-based detectors under shift.}
+\label{tab:requirements}
+\centering
+\footnotesize
+\begin{tabularx}{\columnwidth}{L{2.3cm} Y}
+\toprule
+Finding & Requirement \\
+\midrule
+Seed variance & At least 10 seeds with paired bootstrap intervals; published single numbers are not baselines \\
+Retraining gap & Every baseline retrained in one harness; shipped weights not used under new splits \\
+Preprocessed data & Graphs rebuilt from raw records so that environments can be defined \\
+Leakage, test-set tuning (F5) & Splits checked for overlap; model selection on source-environment validation data with an equal budget \\
+Thresholds & FPR at a TPR fixed in advance, with AUROC and AUPRC \\
+Memory & Sparse or linear attention and a stated memory budget \\
+Data acquisition & Checksummed, mirrored copies of every dataset version \\
+Few hybrids (F1, F2) & A hybrid built in a documented framework, with a local-only ablation and a positional-encoding ablation \\
+No cross-network tests (F3, F4) & A common feature set across datasets; per-environment results reported with in-distribution results \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Table~\ref{tab:requirements} maps the findings to requirements for a study of GNN-Transformer hybrids under distribution shift. Three follow directly from the reproductions. First, the spread across seeds (an FPR range of a factor of 17, true positives from 2 to 23) exceeds plausible effects of a training objective, so at least ten seeds per configuration and paired confidence intervals are necessary. Second, published numbers and shipped weights cannot serve as baselines, because they are tied to the authors' splits and differ from retrained models; every baseline must be retrained from raw data in one harness, with model selection on source-environment validation data~\cite{gulrajani2021lost}. Third, comparisons need an FPR at a TPR fixed in advance, because system-chosen thresholds decide the post-threshold metrics.
+
+Three requirements follow from the review. Since the literature offers essentially one hybrid and no graph positional encoding, a study must build its own hybrid, for example in the GraphGPS framework~\cite{rampasek2022graphgps}, with a local-only ablation that separates the effect of global attention and an ablation over encodings. Since no paper evaluates across networks and network papers split at random, environments must be defined explicitly; for flow data, the common NetFlow feature set~\cite{sarhan2022standard} makes datasets from different networks comparable, provided every experiment states the version. Finally, the quadratic cost of global attention~\cite{vaswani2017attention} and the memory failures above make sparse attention~\cite{shirzad2023exphormer} and a stated memory budget necessary for size shifts.
+
+The network domain is the more practical starting point. Network detectors are smaller than provenance detectors, all three network reproductions ran on laptop CPUs, and the NetFlow datasets come from several networks, which gives natural environments.
+
+\section{Related Work}
+
+Sommer and Paxson~\cite{sommer2010closed} and Arp et al.~\cite{arp2022dos} describe why machine learning for intrusion detection tends to overstate its performance, including sampling bias, spurious correlations and inappropriate baselines. Engelen et al.\ document errors in CICIDS2017~\cite{engelen2021cicids}, and Sarhan et al.\ propose NetFlow versions of four datasets with a shared feature set~\cite{sarhan2021netflow,sarhan2022standard}. Bilot et al.\ evaluate eight provenance-based detectors in one framework and show that a simple model matches them on most DARPA datasets~\cite{bilot2025simpler}. Abrar et al.\ reproduce eight provenance-based detectors and report data leakage, such as evaluation on test data during training~\cite{abrar2025reproducibility}. Our reproductions overlap with theirs on several systems; we add network detectors and read the failures against the needs of a generalization study. Gulrajani and Lopez-Paz show that conclusions in domain generalization depend on model selection and that tuned ERM is a strong baseline~\cite{gulrajani2021lost}, and GOOD provides a corresponding benchmark for graphs~\cite{gui2022good}. No prior work evaluates graph-based intrusion detectors across networks under such a protocol.
+
+\section{Limitations}
+\label{sec:limitations}
+
+The search consisted of seed papers and backward citation chasing; the keyword searches defined in the selection criteria were not run and no forward chase was done, so papers not cited by the seeds may be missing. Thirty-eight of the 86 full-text candidates (44\%) were excluded because their full text could not be obtained, and some may meet the criteria. Each candidate was screened by one author and each paper annotated by one author, and agreement was not measured. Two GNN-Transformer hybrids~\cite{xie2026hybrid,appiahene2026hybrid} are excluded by the host-or-flow scope rule; including them would raise the number of hybrids in F1 to three. The reproductions ran on smaller machines than the papers used, often on CPUs and with newer library versions, within 3 to 15 hours each and without contacting the authors; some differences may come from these conditions rather than from the released code. Matches were judged against the rounded numbers the papers print, and the selection of systems favors provenance detectors with public code. This paper does not evaluate invariance objectives, positional encodings or spurious global structure in hybrids; Section~\ref{sec:requirements} states what such an evaluation needs.
+
+\section{Conclusion}
+
+A systematic review of 670 candidates found 29 graph-based intrusion detectors. One of them is a GNN-Transformer hybrid, none uses a graph positional encoding, none is evaluated across networks, and few report seeds or tune their baselines fairly. Nine reproduction attempts reproduced no paper in full; the failures concern data acquisition, software environments, memory, release completeness, nondeterminism and evaluation protocol. For a study of hybrids under distribution shift, the decisive findings are that retrained models vary across seeds more than the effects to be measured and that released data often cannot be re-split into environments. Such a study must build its own hybrid with ablations, retrain every baseline from raw data in one harness, define environments over a common feature set, and report at least ten seeds within a fixed memory budget.
+
+\section*{Artifacts}
+The selection criteria, search log, screening decisions, annotations, reproduction records and per-attempt changelogs are available at \url{https://github.com/syedtaha22/pariah}.
+
+\bibliographystyle{IEEEtran}
+\bibliography{../references}
+
+\end{document}

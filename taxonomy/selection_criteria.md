@@ -10,7 +10,7 @@ marked in the `domain` column:
 
 | Domain | Graph | Data source |
 | --- | --- | --- |
-| Network | Hosts, flows, traffic records or feature patches as nodes; connections, flows or similarity links between them as edges | Traffic captures, NetFlow |
+| Network | Hosts, endpoints or flows as nodes; connections, flows or similarity links between them as edges. Graphs built inside a single traffic record (for example from feature patches) or only from similarity between records are out of scope | Traffic captures, NetFlow |
 | Provenance | System entities (processes, files, sockets) as nodes, system events as edges | Operating system audit logs |
 
 ## Date range
