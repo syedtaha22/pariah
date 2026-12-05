@@ -1,5 +1,5 @@
 > [!NOTE]
-> This file was written by Claude Opus 5.5.
+> This file was written by Claude Opus 5.5. The steps were validated by [Fatima Kaleem](https://github.com/fatzzi).
 
 # Reproduction changelog
 
