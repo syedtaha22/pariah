@@ -1,0 +1,13 @@
+diff --git a/train.py b/train.py
+index 383861b..6700b30 100644
+--- a/train.py
++++ b/train.py
+@@ -36,7 +36,7 @@ def main(main_args):
+         main_args.num_hidden = 64
+         main_args.max_epoch = 50
+         main_args.num_layers = 3
+-    set_random_seed(0)
++    set_random_seed(int(os.environ.get("MAGIC_SEED", "0")))  # audit: seed from MAGIC_SEED, default 0 as upstream
+ 
+     if dataset_name == 'streamspot' or dataset_name == 'wget':
+         if dataset_name == 'streamspot':

@@ -1,0 +1,107 @@
+diff --git a/model/eval.py b/model/eval.py
+index 44347ac..528dcc7 100644
+--- a/model/eval.py
++++ b/model/eval.py
+@@ -25,13 +25,13 @@ def batch_level_evaluation(model, pooler, device, method, dataset, n_dim=0, e_di
+             if dataset != 'wget':
+                 out = pooler(g, out).cpu().numpy()
+             else:
+-                out = pooler(g, out, n_types=data['n_feat']).cpu().numpy()
++                out = pooler(g, out, [2]).cpu().numpy()
+             y_list.append(label)
+             x_list.append(out)
+     x = np.concatenate(x_list, axis=0)
+     y = np.array(y_list)
+     if 'knn' in method:
+-        test_auc, test_std = evaluate_batch_level_using_knn(100, dataset, x, y)
++        test_auc, test_std = evaluate_batch_level_using_knn(-1, dataset, x, y)
+     else:
+         raise NotImplementedError
+     return test_auc, test_std
+@@ -64,8 +64,8 @@ def evaluate_batch_level_using_knn(repeat, dataset, embeddings, labels):
+             y_test = np.concatenate([y[benign_idx[train_count:]], y[attack_idx]], axis=0)
+             x_train_mean = x_train.mean(axis=0)
+             x_train_std = x_train.std(axis=0)
+-            x_train = (x_train - x_train_mean) / (x_train_std + 1e-6)
+-            x_test = (x_test - x_train_mean) / (x_train_std + 1e-6)
++            x_train = (x_train - x_train_mean) / x_train_std
++            x_test = (x_test - x_train_mean) / x_train_std
+ 
+             nbrs = NearestNeighbors(n_neighbors=n_neighbors)
+             nbrs.fit(x_train)
+@@ -113,7 +113,7 @@ def evaluate_batch_level_using_knn(repeat, dataset, embeddings, labels):
+         print('FP: {}+{}'.format(np.mean(fp_list), np.std(fp_list)))
+         return np.mean(auc_list), np.std(auc_list)
+     else:
+-        set_random_seed(0)
++        set_random_seed(2022)
+         np.random.shuffle(benign_idx)
+         np.random.shuffle(attack_idx)
+         x_train = x[benign_idx[:train_count]]
+diff --git a/utils/poolers.py b/utils/poolers.py
+index d1570f7..4b9dc4a 100644
+--- a/utils/poolers.py
++++ b/utils/poolers.py
+@@ -1,6 +1,4 @@
+ import torch.nn as nn
+-import torch
+-import numpy as np
+ 
+ 
+ class Pooling(nn.Module):
+@@ -8,10 +6,11 @@ class Pooling(nn.Module):
+         super(Pooling, self).__init__()
+         self.pooler = pooler
+ 
+-    def forward(self, graph, feat, n_types=None):
++    def forward(self, graph, feat, t=None):
++        feat = feat
+         # Implement node type-specific pooling
+         with graph.local_scope():
+-            if not n_types:
++            if t is None:
+                 if self.pooler == 'mean':
+                     return feat.mean(0, keepdim=True)
+                 elif self.pooler == 'sum':
+@@ -20,20 +19,25 @@ class Pooling(nn.Module):
+                     return feat.max(0, keepdim=True)
+                 else:
+                     raise NotImplementedError
++            elif isinstance(t, int):
++                mask = (graph.ndata['type'] == t)
++                if self.pooler == 'mean':
++                    return feat[mask].mean(0, keepdim=True)
++                elif self.pooler == 'sum':
++                    return feat[mask].sum(0, keepdim=True)
++                elif self.pooler == 'max':
++                    return feat[mask].max(0, keepdim=True)
++                else:
++                    raise NotImplementedError
+             else:
+-                result = []
+-                for i in range(n_types):
+-                    mask = (graph.ndata['type'] == i)
+-                    if not mask.any():
+-                        result.append(torch.zeros((1, feat.shape[-1]), device=feat.device))
+-                    elif self.pooler == 'mean':
+-                        result.append(feat[mask].mean(0, keepdim=True))
+-                    elif self.pooler == 'sum':
+-                        result.append(feat[mask].sum(0, keepdim=True))
+-                    elif self.pooler == 'max':
+-                        result.append(feat[mask].max(0, keepdim=True))
+-                    else:
+-                        raise NotImplementedError
+-                result = torch.cat(result, dim=-1)
+-                return result
+-                
++                mask = (graph.ndata['type'] == t[0])
++                for i in range(1, len(t)):
++                    mask |= (graph.ndata['type'] == t[i])
++                if self.pooler == 'mean':
++                    return feat[mask].mean(0, keepdim=True)
++                elif self.pooler == 'sum':
++                    return feat[mask].sum(0, keepdim=True)
++                elif self.pooler == 'max':
++                    return feat[mask].max(0, keepdim=True)
++                else:
++                    raise NotImplementedError
