@@ -1,0 +1,14 @@
+diff --git a/lanl_experiments/spinup.py b/lanl_experiments/spinup.py
+index 2ad5c09..d73c7df 100644
+--- a/lanl_experiments/spinup.py
++++ b/lanl_experiments/spinup.py
+@@ -135,6 +135,9 @@ def init_procs(rank, world_size, rnn_constructor, rnn_args, worker_constructor,
+     # RPC info
+     rpc_backend_options = rpc.TensorPipeRpcBackendOptions()
+     rpc_backend_options.init_method='tcp://localhost:' + RPC_PORT
++    # audit: the release leaves the RPC timeout at the PyTorch default (60 s); with fewer workers than the
++    # paper (4) one distributed backward over ~40 snapshots per worker takes longer and the run is killed
++    rpc_backend_options.rpc_timeout = 3600
+ 
+     # This is a lot easier than actually changing it in all the methods
+     # at this point

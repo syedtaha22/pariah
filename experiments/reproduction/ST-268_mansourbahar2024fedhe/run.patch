@@ -1,0 +1,12 @@
+diff --git a/trainer/magic_trainer.py b/trainer/magic_trainer.py
+index 99c9a5b..a501826 100755
+--- a/trainer/magic_trainer.py
++++ b/trainer/magic_trainer.py
+@@ -92,7 +92,6 @@ class MagicTrainer(ClientTrainer):
+             optimizer = create_optimizer(args["optimizer"], self.model, args["lr"], args["weight_decay"])
+             epoch_iter = tqdm(range(args["max_epoch"]))
+             n_train = len(train_data[0])
+-            input("start?")
+             for epoch in epoch_iter:
+                 epoch_loss = 0.0
+                 for i in range(n_train):
